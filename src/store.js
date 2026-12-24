@@ -66,6 +66,17 @@ function buildShell() {
   });
   ui.search.addEventListener('input', () => { state.q = ui.search.value.trim().toLowerCase(); renderGrid(); });
   ui.promo = h('div', { class: 'promo', hidden: true });
+  ui.heroNote = h('span', {});
+  ui.hero = h('section', { class: 'hero' }, h('div', { class: 'wrap hero-in' },
+    h('div', { class: 'hero-copy' },
+      h('h1', {}, 'საკვები დანამატები სახლამდე მიწოდებით'),
+      h('p', {}, 'ცილა, ვიტამინები, ამინომჟავები და სხვა. შემადგენლობა და გამოყენების წესი თითოეულ პროდუქტზე წერია.'),
+      h('a', { class: 'btn hero-cta', href: '#catalog' }, 'კატალოგის ნახვა')),
+    h('div', { class: 'hero-art', 'aria-hidden': 'true' }, h('i', { class: 'pill p1' }), h('i', { class: 'pill p2' }), h('i', { class: 'pill p3' }))));
+  ui.trust = h('ul', { class: 'wrap trust' },
+    h('li', {}, h('b', {}, 'გადახდა კურიერთან'), h('span', {}, 'ნაღდი ანგარიშსწორება მიღებისას')),
+    h('li', {}, h('b', {}, 'მიწოდება'), ui.heroNote),
+    h('li', {}, h('b', {}, 'სრული ინფორმაცია'), h('span', {}, 'შემადგენლობა და გამოყენება')));
   ui.chips = h('div', { class: 'chips', role: 'tablist', 'aria-label': 'კატეგორიები' });
   ui.grid = h('div', { class: 'grid' });
   ui.status = h('p', { class: 'muted center status' });
@@ -83,7 +94,8 @@ function buildShell() {
     h('header', { class: 'bar' }, h('div', { class: 'wrap' },
       h('div', { class: 'bar-top' }, ui.brand, ui.cartBtn),
       ui.search)),
-    h('main', { class: 'wrap main' }, ui.chips, ui.status, ui.grid),
+    ui.hero, ui.trust,
+    h('main', { class: 'wrap main', id: 'catalog' }, ui.chips, ui.status, ui.grid),
     h('footer', { class: 'wrap foot' }, ui.footNotice),
     ui.cartbar, ui.dialog, ui.detail,
   );
@@ -98,6 +110,7 @@ function renderBrand() {
   const f = freeFrom();
   ui.promo.hidden = !f;
   ui.promo.textContent = f ? `უფასო მიწოდება ${money(f)}-დან` : '';
+  ui.heroNote.textContent = f ? `უფასოა ${money(f)}-დან` : 'ფასი გაიგებთ გაფორმებისას';
   ui.footNotice.textContent = notice();
 }
 
