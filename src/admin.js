@@ -1,4 +1,5 @@
 import '@fontsource-variable/noto-sans-georgian';
+import './lib/monitor.js';
 import { sb, configured } from './lib/supabase.js';
 import { h, $, clear, money, toastFactory } from './lib/dom.js';
 import { slugify } from './lib/slug.js';
@@ -157,6 +158,17 @@ async function productsTab(box) {
   );
 }
 
+// Shrinks a photo in the browser (max 1000px, WebP) before upload, so pages stay fast.
+async function shrinkImage(file) {
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, 1000 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * scale);
+  c.height = Math.round(bmp.height * scale);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('image'))), 'image/webp', 0.82));
+}
+
 function productForm(box, row, categories, done) {
   const isNew = !row;
   const f = {
@@ -175,6 +187,20 @@ function productForm(box, row, categories, done) {
   const cat = selectEl({ '': '— კატეგორიის გარეშე —', ...Object.fromEntries(categories.map((c) => [c.id, c.name])) }, row?.category_id || '', { name: 'category_id' });
   const active = h('input', { type: 'checkbox', name: 'is_active', checked: row ? row.is_active : true });
   const input = (k) => f[k].querySelector('input,textarea');
+  const pick = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp' });
+  const pickRow = h('label', { class: 'field' }, h('span', {}, 'ან ატვირთე სურათი (ავტომატურად დაპატარავდება)'), pick);
+  pick.addEventListener('change', async () => {
+    const file = pick.files[0];
+    if (!file) return;
+    try {
+      const blob = await shrinkImage(file);
+      const path = `${crypto.randomUUID()}.webp`;
+      const { error } = await sb.storage.from('product-images').upload(path, blob, { contentType: 'image/webp' });
+      if (error) throw error;
+      input('image').value = sb.storage.from('product-images').getPublicUrl(path).data.publicUrl;
+      toast('სურათი აიტვირთა');
+    } catch (err) { fail(err, 'სურათი ვერ აიტვირთა'); }
+  });
 
   // Suggest a slug from the name until the user edits the slug by hand.
   let touched = !isNew;
@@ -184,7 +210,7 @@ function productForm(box, row, categories, done) {
   const form = h('form', { class: 'form panel' },
     h('h3', {}, isNew ? 'ახალი პროდუქტი' : 'პროდუქტის რედაქტირება'),
     f.name, f.brand, f.size, f.slug, h('label', { class: 'field' }, h('span', {}, 'კატეგორია'), cat),
-    f.price, f.compare, f.stock, f.image, f.desc, f.ingr, f.usage,
+    f.price, f.compare, f.stock, f.image, pickRow, f.desc, f.ingr, f.usage,
     h('label', { class: 'check' }, active, ' აქტიურია (ჩანს საიტზე)'),
     h('div', { class: 'row end' },
       h('button', { class: 'btn ghost', type: 'button', onclick: () => done() }, 'გაუქმება'),

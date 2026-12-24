@@ -43,3 +43,15 @@ insert into public.admin_users (user_id) values ('PASTE-USER-UID-HERE');
 - Product images: for now an image URL is pasted in the admin. A Supabase Storage bucket can be added.
 - Order notifications (email / Telegram) for the shop owner.
 - Legal pages (privacy policy, terms, return policy) and real contact details.
+
+## Launch checklist (security)
+
+1. Supabase → Authentication → Sign In / Providers → turn OFF "Allow new users to sign up".
+   Then create the first admin in Authentication → Users (Add user), copy its UID and run in SQL editor:
+   `insert into public.admin_users (user_id) values ('UID');`
+2. Error monitoring: Sentry project `supplements-shop`. Set `VITE_SENTRY_DSN` (public) in Netlify env vars.
+3. Product photos: upload from the admin form. Files are shrunk to max 1000px WebP in the browser;
+   bucket `product-images` accepts only jpeg/png/webp up to 1 MB, writes are admin-only.
+4. Backups: `SUPABASE_URL=... SUPABASE_SERVICE_KEY=... node scripts/backup.mjs` (run weekly on your own
+   computer; the service key is a secret, never commit or paste it anywhere).
+5. Test online payments in the provider's test mode before enabling `ONLINE_PAYMENT_ENABLED`.

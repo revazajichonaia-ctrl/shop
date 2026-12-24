@@ -1,4 +1,5 @@
 import '@fontsource-variable/noto-sans-georgian';
+import './lib/monitor.js';
 import { sb, configured } from './lib/supabase.js';
 import { h, $, clear, money, safeUrl } from './lib/dom.js';
 import * as cart from './lib/cart.js';
