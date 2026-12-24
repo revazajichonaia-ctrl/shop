@@ -1,3 +1,4 @@
+import '@fontsource-variable/noto-sans-georgian';
 import { sb, configured } from './lib/supabase.js';
 import { h, $, clear, money, safeUrl } from './lib/dom.js';
 import * as cart from './lib/cart.js';
@@ -7,10 +8,11 @@ import { ONLINE_PAYMENT_ENABLED } from './lib/config.js';
 const PHONE_RE = /^\+?[0-9 ()-]{7,20}$/;
 
 const ORDER_ERRORS = {
-  OUT_OF_STOCK: 'ზოგი პროდუქტი აღარ არის საკმარისი რაოდენობით. გთხოვთ, შეამოწმოთ კალათა.',
+  OUT_OF_STOCK: 'ზოგი პროდუქტი აღარ არის საკმარისი რაოდენობით. გადაამოწმეთ კალათა.',
   INVALID_ITEMS: 'კალათა ცარიელია ან არასწორია.',
   INVALID_QTY: 'რაოდენობა არასწორია.',
   INVALID_PAYMENT: 'გადახდის ტიპი არასწორია.',
+  RATE_LIMIT: 'ამ ნომრიდან ბოლო საათში ძალიან ბევრი შეკვეთა გაიგზავნა. სცადეთ მოგვიანებით.',
 };
 
 const state = {
@@ -18,9 +20,9 @@ const state = {
   categories: [],
   settings: {},
   cat: 'all',
+  q: '',
   view: 'cart', // cart | checkout | done
   done: null,
-  loadError: '',
 };
 
 const app = $('#app');
@@ -32,7 +34,7 @@ async function load() {
   const [c, p, s] = await Promise.all([
     sb.from('categories').select('id,name,slug,sort_order').order('sort_order').order('name'),
     sb.from('products')
-      .select('id,category_id,name,slug,description,price,compare_at_price,stock,image_url')
+      .select('id,category_id,name,slug,description,price,compare_at_price,stock,image_url,brand,size_label,ingredients,usage')
       .order('created_at', { ascending: false }),
     sb.from('settings').select('key,value'),
   ]);
@@ -44,23 +46,45 @@ async function load() {
   cart.reconcile(state.products);
 }
 
+const notice = () => (typeof state.settings.health_notice === 'string' ? state.settings.health_notice.trim() : '');
+const freeFrom = () => {
+  const v = Number(state.settings.free_delivery_from);
+  return Number.isFinite(v) && v > 0 ? v : 0;
+};
+
 /* ---------- layout ---------- */
 
 function buildShell() {
   clear(app);
   ui.brand = h('a', { class: 'brand', href: '/' }, 'მაღაზია');
   ui.badge = h('span', { class: 'badge' }, '0');
-  ui.cartBtn = h('button', { class: 'btn', type: 'button', onclick: openCart }, 'კალათა ', ui.badge);
-  ui.chips = h('div', { class: 'chips', role: 'tablist' });
+  ui.cartBtn = h('button', { class: 'btn cart-top', type: 'button', onclick: openCart, 'aria-label': 'კალათა' }, 'კალათა', ui.badge);
+  ui.search = h('input', {
+    class: 'search', type: 'search', placeholder: 'მოძებნეთ პროდუქტი ან ბრენდი', 'aria-label': 'ძებნა',
+    autocomplete: 'off', enterkeyhint: 'search', maxlength: 80,
+  });
+  ui.search.addEventListener('input', () => { state.q = ui.search.value.trim().toLowerCase(); renderGrid(); });
+  ui.promo = h('div', { class: 'promo', hidden: true });
+  ui.chips = h('div', { class: 'chips', role: 'tablist', 'aria-label': 'კატეგორიები' });
   ui.grid = h('div', { class: 'grid' });
-  ui.status = h('p', { class: 'muted center' });
-  ui.dialog = h('dialog', { class: 'drawer', 'aria-label': 'კალათა' });
-  ui.dialog.addEventListener('click', (e) => { if (e.target === ui.dialog) ui.dialog.close(); });
+  ui.status = h('p', { class: 'muted center status' });
+  ui.footNotice = h('p', { class: 'notice' });
+  ui.dialog = h('dialog', { class: 'sheet', 'aria-label': 'კალათა' });
+  ui.detail = h('dialog', { class: 'sheet', 'aria-label': 'პროდუქტი' });
+  for (const d of [ui.dialog, ui.detail]) d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+  ui.cartbarCount = h('span', {});
+  ui.cartbarSum = h('strong', {});
+  ui.cartbar = h('button', { class: 'cartbar', type: 'button', hidden: true, onclick: openCart, 'aria-label': 'კალათის გახსნა' },
+    h('span', { class: 'cb-l' }, 'კალათა ', ui.cartbarCount), ui.cartbarSum);
 
   app.append(
-    h('header', { class: 'bar' }, h('div', { class: 'wrap bar-in' }, ui.brand, ui.cartBtn)),
-    h('main', { class: 'wrap' }, ui.chips, ui.status, ui.grid),
-    ui.dialog,
+    ui.promo,
+    h('header', { class: 'bar' }, h('div', { class: 'wrap' },
+      h('div', { class: 'bar-top' }, ui.brand, ui.cartBtn),
+      ui.search)),
+    h('main', { class: 'wrap main' }, ui.chips, ui.status, ui.grid),
+    h('footer', { class: 'wrap foot' }, ui.footNotice),
+    ui.cartbar, ui.dialog, ui.detail,
   );
 }
 
@@ -70,10 +94,25 @@ function renderBrand() {
     ui.brand.textContent = name.trim();
     document.title = name.trim();
   }
+  const f = freeFrom();
+  ui.promo.hidden = !f;
+  ui.promo.textContent = f ? `უფასო მიწოდება ${money(f)}-დან` : '';
+  ui.footNotice.textContent = notice();
+}
+
+function cartSubtotal() {
+  const byId = new Map(state.products.map((p) => [p.id, p]));
+  return cart.entries().reduce((t, [id, q]) => t + (byId.get(id)?.price || 0) * q, 0);
 }
 
 function renderBadge() {
-  ui.badge.textContent = String(cart.count());
+  const n = cart.count();
+  ui.badge.textContent = String(n);
+  ui.cartBtn.classList.toggle('has', n > 0);
+  ui.cartbar.hidden = n === 0;
+  ui.cartbarCount.textContent = `${n} ცალი`;
+  ui.cartbarSum.textContent = money(cartSubtotal());
+  document.body.classList.toggle('has-cartbar', n > 0);
 }
 
 function renderChips() {
@@ -82,83 +121,142 @@ function renderChips() {
   const mk = (id, label) =>
     h('button', {
       class: `chip${state.cat === id ? ' on' : ''}`,
-      type: 'button',
+      type: 'button', role: 'tab', 'aria-selected': state.cat === id,
       onclick: () => { state.cat = id; renderChips(); renderGrid(); },
     }, label);
   ui.chips.append(mk('all', 'ყველა'), ...state.categories.map((c) => mk(c.id, c.name)));
 }
 
+function visibleProducts() {
+  return state.products.filter((p) => {
+    if (state.cat !== 'all' && p.category_id !== state.cat) return false;
+    if (!state.q) return true;
+    return [p.name, p.brand, p.description].some((v) => String(v || '').toLowerCase().includes(state.q));
+  });
+}
+
 function renderGrid() {
   clear(ui.grid);
-  const list = state.products.filter((p) => state.cat === 'all' || p.category_id === state.cat);
-  ui.status.textContent = list.length ? '' : 'პროდუქტები ჯერ არ არის დამატებული.';
+  const list = visibleProducts();
+  if (list.length) ui.status.textContent = '';
+  else if (!state.products.length) ui.status.textContent = 'პროდუქტები მალე დაემატება.';
+  else ui.status.textContent = 'ვერაფერი მოიძებნა. სცადეთ სხვა სიტყვა ან კატეგორია.';
   for (const p of list) ui.grid.append(card(p));
 }
 
+const discount = (p) => (p.compare_at_price && p.compare_at_price > p.price
+  ? Math.round((1 - p.price / p.compare_at_price) * 100) : 0);
+
+function photo(p, cls = 'ph') {
+  const src = safeUrl(p.image_url);
+  return src
+    ? h('img', { src, alt: p.name, loading: 'lazy', class: cls, width: 600, height: 600 })
+    : h('div', { class: `${cls} empty`, 'aria-hidden': 'true' }, h('span', { class: 'pill-art' }));
+}
+
+function addLabel(p) {
+  const n = cart.qty(p.id);
+  if (p.stock < 1) return 'მარაგი ამოიწურა';
+  if (n >= p.stock) return 'მაქსიმუმი კალათაშია';
+  return n ? `კალათაშია ${n}, დამატება` : 'კალათაში დამატება';
+}
+
+function addToCart(p) {
+  cart.add(p.id, p.stock);
+  renderBadge();
+  renderGrid();
+}
+
 function card(p) {
-  const img = safeUrl(p.image_url);
+  const d = discount(p);
   const out = p.stock < 1;
-  const inCart = cart.qty(p.id);
-  return h('article', { class: 'card' },
-    img
-      ? h('img', { src: img, alt: p.name, loading: 'lazy', class: 'ph' })
-      : h('div', { class: 'ph empty', 'aria-hidden': 'true' }, '🛍'),
+  return h('article', { class: `card${out ? ' soldout' : ''}` },
+    h('button', { class: 'ph-wrap', type: 'button', onclick: () => openDetail(p), 'aria-label': `${p.name}: დეტალები` },
+      photo(p), d ? h('span', { class: 'off' }, `−${d}%`) : null),
     h('div', { class: 'body' },
-      h('h3', {}, p.name),
-      p.description ? h('p', { class: 'muted clamp' }, p.description) : null,
-      h('p', { class: 'price' },
-        money(p.price),
-        p.compare_at_price ? h('s', { class: 'old' }, money(p.compare_at_price)) : null),
+      p.brand ? h('p', { class: 'brand-l' }, p.brand) : null,
+      h('h3', {}, h('button', { class: 'title', type: 'button', onclick: () => openDetail(p) }, p.name)),
+      p.size_label ? h('p', { class: 'muted small' }, p.size_label) : null,
+      h('p', { class: 'price' }, money(p.price), p.compare_at_price ? h('s', { class: 'old' }, money(p.compare_at_price)) : null),
+      !out && p.stock <= 5 ? h('p', { class: 'low' }, `დარჩა ${p.stock} ცალი`) : null,
       h('button', {
-        class: 'btn primary',
-        type: 'button',
-        disabled: out || inCart >= p.stock,
-        onclick: () => { cart.add(p.id, p.stock); renderBadge(); renderGrid(); },
-      }, out ? 'მარაგი ამოიწურა' : inCart >= p.stock ? 'მაქსიმუმი კალათაშია' : 'კალათაში დამატება'),
-    ),
+        class: 'btn primary add', type: 'button', disabled: out || cart.qty(p.id) >= p.stock,
+        onclick: () => addToCart(p),
+      }, addLabel(p))),
   );
 }
 
-/* ---------- cart drawer ---------- */
+/* ---------- product detail (bottom sheet on phones) ---------- */
+
+function openDetail(p) {
+  clear(ui.detail);
+  const d = discount(p);
+  const out = p.stock < 1;
+  const section = (title, text) => (text ? h('section', { class: 'sec' }, h('h3', {}, title), h('p', { class: 'pre' }, text)) : null);
+  const addBtn = h('button', {
+    class: 'btn primary add big', type: 'button', disabled: out || cart.qty(p.id) >= p.stock,
+    onclick: () => { addToCart(p); addBtn.textContent = addLabel(p); addBtn.disabled = out || cart.qty(p.id) >= p.stock; },
+  }, addLabel(p));
+
+  ui.detail.append(h('div', { class: 'sheet-in' },
+    h('button', { class: 'x', type: 'button', onclick: () => ui.detail.close(), 'aria-label': 'დახურვა' }, '✕'),
+    h('div', { class: 'detail-ph' }, photo(p, 'ph big-ph'), d ? h('span', { class: 'off' }, `−${d}%`) : null),
+    p.brand ? h('p', { class: 'brand-l' }, p.brand) : null,
+    h('h2', {}, p.name),
+    p.size_label ? h('p', { class: 'muted' }, p.size_label) : null,
+    h('p', { class: 'price lg' }, money(p.price), p.compare_at_price ? h('s', { class: 'old' }, money(p.compare_at_price)) : null),
+    out ? h('p', { class: 'low' }, 'მარაგი ამოიწურა') : p.stock <= 5 ? h('p', { class: 'low' }, `დარჩა ${p.stock} ცალი`) : null,
+    section('აღწერა', p.description),
+    section('შემადგენლობა', p.ingredients),
+    section('გამოყენება', p.usage),
+    notice() ? h('p', { class: 'notice in' }, notice()) : null,
+    h('div', { class: 'sticky-add' }, addBtn),
+  ));
+  ui.detail.showModal();
+}
+
+/* ---------- cart sheet ---------- */
 
 function openCart() {
+  if (ui.detail.open) ui.detail.close();
   state.view = 'cart';
   renderDrawer();
   if (!ui.dialog.open) ui.dialog.showModal();
 }
 
-function closeBtn() {
-  return h('button', { class: 'btn ghost', type: 'button', onclick: () => ui.dialog.close() }, 'დახურვა');
+function closeBtn(label = 'დახურვა') {
+  return h('button', { class: 'btn ghost', type: 'button', onclick: () => ui.dialog.close() }, label);
 }
 
 function cartLines() {
   const byId = new Map(state.products.map((p) => [p.id, p]));
-  return cart.entries()
-    .map(([id, q]) => ({ p: byId.get(id), q }))
-    .filter((l) => l.p);
+  return cart.entries().map(([id, q]) => ({ p: byId.get(id), q })).filter((l) => l.p);
 }
 
 function summary(lines) {
   const sub = lines.reduce((t, l) => t + l.p.price * l.q, 0);
   const t = totals(sub, state.settings);
-  return h('dl', { class: 'sum' },
-    h('dt', {}, 'პროდუქტები'), h('dd', {}, money(t.subtotal)),
-    h('dt', {}, 'მიწოდება'), h('dd', {}, t.fee ? money(t.fee) : 'უფასო'),
-    h('dt', { class: 'tot' }, 'ჯამი'), h('dd', { class: 'tot' }, money(t.total)),
-  );
+  const f = freeFrom();
+  const left = f && t.subtotal < f ? round2(f - t.subtotal) : 0;
+  return h('div', {},
+    h('dl', { class: 'sum' },
+      h('dt', {}, 'პროდუქტები'), h('dd', {}, money(t.subtotal)),
+      h('dt', {}, 'მიწოდება'), h('dd', {}, t.fee ? money(t.fee) : 'უფასო'),
+      h('dt', { class: 'tot' }, 'ჯამი'), h('dd', { class: 'tot' }, money(t.total))),
+    left ? h('p', { class: 'muted small' }, `უფასო მიწოდებამდე დაგრჩათ ${money(left)}`) : null);
 }
 
 function renderDrawer() {
   clear(ui.dialog);
-  const box = h('div', { class: 'drawer-in' });
+  const box = h('div', { class: 'sheet-in' });
   ui.dialog.append(box);
-  if (state.view === 'done') return renderDone(box);
+  if (state.view === 'done') { renderDone(box); return; }
   const lines = cartLines();
   if (!lines.length) {
-    box.append(h('h2', {}, 'კალათა'), h('p', { class: 'muted' }, 'კალათა ცარიელია.'), closeBtn());
-    return undefined;
+    box.append(h('h2', {}, 'კალათა'), h('p', { class: 'muted' }, 'კალათა ცარიელია. დაამატეთ პროდუქტი კატალოგიდან.'), closeBtn('კატალოგზე დაბრუნება'));
+    return;
   }
-  return state.view === 'checkout' ? renderCheckout(box, lines) : renderCart(box, lines);
+  if (state.view === 'checkout') renderCheckout(box, lines); else renderCart(box, lines);
 }
 
 function renderCart(box, lines) {
@@ -166,18 +264,15 @@ function renderCart(box, lines) {
     h('h2', {}, 'კალათა'),
     h('ul', { class: 'lines' }, lines.map(({ p, q }) =>
       h('li', {},
-        h('div', { class: 'grow' }, h('strong', {}, p.name), h('div', { class: 'muted' }, money(p.price))),
+        h('div', { class: 'grow' }, h('strong', {}, p.name), h('div', { class: 'muted small' }, money(p.price))),
         h('div', { class: 'qty' },
           h('button', { type: 'button', 'aria-label': 'ერთით ნაკლები', onclick: () => change(p, q - 1) }, '−'),
           h('span', {}, String(q)),
-          h('button', {
-            type: 'button', 'aria-label': 'ერთით მეტი', disabled: q >= p.stock, onclick: () => change(p, q + 1),
-          }, '+')),
-        h('button', { class: 'link', type: 'button', onclick: () => change(p, 0) }, 'წაშლა'),
-      ))),
+          h('button', { type: 'button', 'aria-label': 'ერთით მეტი', disabled: q >= p.stock, onclick: () => change(p, q + 1) }, '+')),
+        h('button', { class: 'link', type: 'button', onclick: () => change(p, 0) }, 'წაშლა')))),
     summary(lines),
     h('div', { class: 'row end' },
-      closeBtn(),
+      closeBtn('გაგრძელება'),
       h('button', { class: 'btn primary', type: 'button', onclick: () => { state.view = 'checkout'; renderDrawer(); } }, 'შეკვეთის გაფორმება')),
   );
 }
@@ -190,9 +285,10 @@ function change(p, q) {
 }
 
 function field(label, name, attrs = {}) {
+  const common = { name, required: attrs.required, maxlength: attrs.maxlength, autocomplete: attrs.autocomplete };
   const input = attrs.tag === 'textarea'
-    ? h('textarea', { name, rows: 2, maxlength: attrs.maxlength, autocomplete: attrs.autocomplete })
-    : h('input', { name, type: attrs.type || 'text', required: attrs.required, maxlength: attrs.maxlength, autocomplete: attrs.autocomplete, inputmode: attrs.inputmode });
+    ? h('textarea', { ...common, rows: 2 })
+    : h('input', { ...common, type: attrs.type || 'text', inputmode: attrs.inputmode, enterkeyhint: 'next' });
   return h('label', { class: 'field' }, h('span', {}, label), input);
 }
 
@@ -205,34 +301,33 @@ function renderCheckout(box, lines) {
     field('ტელეფონი', 'phone', { required: true, type: 'tel', maxlength: 20, autocomplete: 'tel', inputmode: 'tel' }),
     field('ქალაქი', 'city', { required: true, maxlength: 80, autocomplete: 'address-level2' }),
     field('მისამართი', 'address', { required: true, maxlength: 300, autocomplete: 'street-address' }),
-    field('ელფოსტა (არასავალდებულო)', 'email', { type: 'email', maxlength: 200, autocomplete: 'email' }),
+    field('ელფოსტა (არასავალდებულო)', 'email', { type: 'email', maxlength: 200, autocomplete: 'email', inputmode: 'email' }),
     field('კომენტარი (არასავალდებულო)', 'note', { tag: 'textarea', maxlength: 500 }),
     h('fieldset', { class: 'pay' },
       h('legend', {}, 'გადახდის წესი'),
-      h('label', {}, h('input', { type: 'radio', name: 'payment', value: 'cod', checked: true }), ' გადახდა კურიერთან მიღებისას'),
-      h('label', { class: ONLINE_PAYMENT_ENABLED ? '' : 'muted' },
+      h('label', { class: 'opt' }, h('input', { type: 'radio', name: 'payment', value: 'cod', checked: true }), 'გადახდა კურიერთან მიღებისას'),
+      h('label', { class: `opt${ONLINE_PAYMENT_ENABLED ? '' : ' muted'}` },
         h('input', { type: 'radio', name: 'payment', value: 'online', disabled: !ONLINE_PAYMENT_ENABLED }),
-        ONLINE_PAYMENT_ENABLED ? ' ონლაინ გადახდა' : ' ონლაინ გადახდა (მალე)'),
-    ),
+        ONLINE_PAYMENT_ENABLED ? 'ონლაინ გადახდა' : 'ონლაინ გადახდა (მალე)')),
     summary(lines),
     status,
     h('div', { class: 'row end' },
       h('button', { class: 'btn ghost', type: 'button', onclick: () => { state.view = 'cart'; renderDrawer(); } }, 'უკან'),
-      submit),
-  );
+      submit));
   form.addEventListener('submit', (e) => { e.preventDefault(); submitOrder(form, submit, status); });
   box.append(form);
 }
 
 async function submitOrder(form, submit, status) {
+  const fail = (msg) => { status.textContent = msg; };
   status.textContent = '';
   const fd = new FormData(form);
   const val = (k) => String(fd.get(k) || '').trim();
 
-  if (val('name').length < 2) return fail('გთხოვთ, მიუთითოთ სახელი.');
+  if (val('name').length < 2) return fail('მიუთითეთ სახელი.');
   if (!PHONE_RE.test(val('phone'))) return fail('ტელეფონის ნომერი არასწორია.');
-  if (val('city').length < 2) return fail('გთხოვთ, მიუთითოთ ქალაქი.');
-  if (val('address').length < 3) return fail('გთხოვთ, მიუთითოთ მისამართი.');
+  if (val('city').length < 2) return fail('მიუთითეთ ქალაქი.');
+  if (val('address').length < 3) return fail('მიუთითეთ მისამართი.');
   const payment = val('payment');
   if (payment !== 'cod' && !(payment === 'online' && ONLINE_PAYMENT_ENABLED)) return fail('აირჩიეთ გადახდის წესი.');
 
@@ -264,19 +359,16 @@ async function submitOrder(form, submit, status) {
   renderDrawer();
   try { await load(); renderGrid(); } catch { /* stock refresh is best-effort */ }
   return undefined;
-
-  function fail(msg) { status.textContent = msg; return undefined; }
 }
 
 function renderDone(box) {
   const d = state.done || {};
   box.append(
-    h('h2', {}, 'მადლობა! შეკვეთა მიღებულია'),
+    h('h2', {}, 'შეკვეთა მიღებულია'),
     h('p', {}, 'შეკვეთის ნომერი: ', h('strong', {}, `#${d.order_number}`)),
     h('p', {}, 'ჯამი: ', h('strong', {}, money(round2(d.total)))),
-    h('p', { class: 'muted' }, 'მალე დაგიკავშირდებით დასადასტურებლად.'),
-    closeBtn(),
-  );
+    h('p', { class: 'muted' }, 'კურიერი დაგიკავშირდებათ დასადასტურებლად.'),
+    closeBtn('კატალოგზე დაბრუნება'));
 }
 
 /* ---------- boot ---------- */
@@ -295,10 +387,7 @@ async function boot() {
     console.error(e);
     clear(ui.grid);
     ui.status.textContent = '';
-    ui.status.append(
-      'მონაცემები ვერ ჩაიტვირთა. ',
-      h('button', { class: 'btn', type: 'button', onclick: boot }, 'თავიდან ცდა'),
-    );
+    ui.status.append('მონაცემები ვერ ჩაიტვირთა. ', h('button', { class: 'btn', type: 'button', onclick: boot }, 'თავიდან ცდა'));
     return;
   }
   ui.status.textContent = '';

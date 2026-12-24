@@ -8,7 +8,7 @@ const csp = [
   "script-src 'self'",
   "style-src 'self'",
   "img-src 'self' data: https:",
-  "font-src 'self'",
+  "font-src 'self' data:",
   "connect-src 'self' https://*.supabase.co",
   "object-src 'none'",
   "base-uri 'self'",

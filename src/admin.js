@@ -1,3 +1,4 @@
+import '@fontsource-variable/noto-sans-georgian';
 import { sb, configured } from './lib/supabase.js';
 import { h, $, clear, money, toastFactory } from './lib/dom.js';
 import { slugify } from './lib/slug.js';
@@ -166,6 +167,10 @@ function productForm(box, row, categories, done) {
     stock: inputRow('მარაგი (ცალი)', 'stock', { type: 'number', step: '1', min: '0', required: true, value: row?.stock ?? 0 }),
     image: inputRow('სურათის ბმული (https://...)', 'image_url', { type: 'url', value: row?.image_url || '' }),
     desc: inputRow('აღწერა', 'description', { tag: 'textarea', rows: 3, value: row?.description || '' }),
+    brand: inputRow('ბრენდი', 'brand', { maxlength: 80, value: row?.brand || '' }),
+    size: inputRow('ზომა / ფასოება (მაგ. 900 გ, 60 კაფსულა)', 'size_label', { maxlength: 60, value: row?.size_label || '' }),
+    ingr: inputRow('შემადგენლობა', 'ingredients', { tag: 'textarea', rows: 4, maxlength: 4000, value: row?.ingredients || '' }),
+    usage: inputRow('გამოყენების წესი', 'usage', { tag: 'textarea', rows: 3, maxlength: 2000, value: row?.usage || '' }),
   };
   const cat = selectEl({ '': '— კატეგორიის გარეშე —', ...Object.fromEntries(categories.map((c) => [c.id, c.name])) }, row?.category_id || '', { name: 'category_id' });
   const active = h('input', { type: 'checkbox', name: 'is_active', checked: row ? row.is_active : true });
@@ -178,8 +183,8 @@ function productForm(box, row, categories, done) {
 
   const form = h('form', { class: 'form panel' },
     h('h3', {}, isNew ? 'ახალი პროდუქტი' : 'პროდუქტის რედაქტირება'),
-    f.name, f.slug, h('label', { class: 'field' }, h('span', {}, 'კატეგორია'), cat),
-    f.price, f.compare, f.stock, f.image, f.desc,
+    f.name, f.brand, f.size, f.slug, h('label', { class: 'field' }, h('span', {}, 'კატეგორია'), cat),
+    f.price, f.compare, f.stock, f.image, f.desc, f.ingr, f.usage,
     h('label', { class: 'check' }, active, ' აქტიურია (ჩანს საიტზე)'),
     h('div', { class: 'row end' },
       h('button', { class: 'btn ghost', type: 'button', onclick: () => done() }, 'გაუქმება'),
@@ -197,6 +202,10 @@ function productForm(box, row, categories, done) {
       stock: Math.floor(num('stock') ?? 0),
       image_url: input('image').value.trim() || null,
       description: input('desc').value.trim() || null,
+      brand: input('brand').value.trim() || null,
+      size_label: input('size').value.trim() || null,
+      ingredients: input('ingr').value.trim() || null,
+      usage: input('usage').value.trim() || null,
       is_active: active.checked,
     };
     const q = isNew ? sb.from('products').insert(payload) : sb.from('products').update(payload).eq('id', row.id);
@@ -309,9 +318,10 @@ async function settingsTab(box) {
   const name = inputRow('მაღაზიის სახელი', 'store_name', { maxlength: 80, value: s.store_name ?? '' });
   const fee = inputRow('მიწოდების ფასი', 'delivery_fee', { type: 'number', step: '0.01', min: '0', value: s.delivery_fee ?? 0 });
   const free = inputRow('უფასო მიწოდება ამ თანხიდან (ცარიელი = არასოდეს)', 'free_delivery_from', { type: 'number', step: '0.01', min: '0', value: s.free_delivery_from ?? '' });
-  const v = (el) => el.querySelector('input').value;
+  const notice = inputRow('ჯანმრთელობის გაფრთხილება (ჩანს საიტზე; ცარიელი = არ ჩანს)', 'health_notice', { tag: 'textarea', rows: 5, maxlength: 800, value: s.health_notice ?? '' });
+  const v = (el) => el.querySelector('input,textarea').value;
 
-  const form = h('form', { class: 'form panel' }, h('h3', {}, 'პარამეტრები'), name, fee, free,
+  const form = h('form', { class: 'form panel' }, h('h3', {}, 'პარამეტრები'), name, fee, free, notice,
     h('div', { class: 'row end' }, h('button', { class: 'btn primary', type: 'submit' }, 'შენახვა')));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -319,6 +329,7 @@ async function settingsTab(box) {
     const rows = [
       { key: 'store_name', value: v(name).trim() || 'მაღაზია', updated_at: now },
       { key: 'delivery_fee', value: Number(v(fee)) || 0, updated_at: now },
+      { key: 'health_notice', value: v(notice).trim(), updated_at: now },
     ];
     if (v(free) === '') {
       const { error: err } = await sb.from('settings').delete().eq('key', 'free_delivery_from');
